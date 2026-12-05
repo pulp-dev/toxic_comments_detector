@@ -2,19 +2,13 @@
 export default function ({data}) {
     if (!window.moderationSound) {
         const context = new AudioContext();
-        // Browsers can suspend audio until the reader clicks, taps or types on the page.
-        const unlock = () => {
-            if (context.state !== 'running') context.resume();
-        };
-        document.addEventListener('click', unlock, true);
-        document.addEventListener('keydown', unlock, true);
-
         const clip = fetch('/app/static/sounds/faaah.mp3')
             .then(response => response.arrayBuffer())
             .then(bytes => context.decodeAudioData(bytes));
         window.moderationSound = {
-            context, clip, nextStart: 0, previous: new Set(),
+            context, clip, nextStart: 0, previous: new Set(), muted: false,
         };
+        installSoundNotice(window.moderationSound);
     }
     const player = window.moderationSound;
 
@@ -22,6 +16,42 @@ export default function ({data}) {
         if (!player.previous.has(id)) animateComment(id, text, player);
     }
     player.previous = new Set(Object.keys(data));
+}
+
+function installSoundNotice(player) {
+    const {context} = player;
+    const notice = document.createElement('aside');
+    notice.className = 'sound-notice';
+    notice.setAttribute('aria-label', 'Звук модерации');
+    notice.innerHTML = `
+        <span>ВКЛЮЧИ ЗВУК!</span>
+        <div>
+            <button type="button" class="sound-enable">Включить звук</button>
+            <button type="button" class="sound-later">Не сейчас</button>
+        </div>`;
+    const update = () => {
+        notice.hidden = player.muted || !['suspended', 'interrupted'].includes(context.state);
+    };
+    const unlock = () => {
+        if (!player.muted && !notice.hidden) {
+            context.resume().catch(error => console.warn('Could not resume moderation audio', error));
+        }
+    };
+    notice.querySelector('.sound-enable').onclick = unlock;
+    notice.querySelector('.sound-later').onclick = () => {
+        player.muted = true;
+        update();
+    };
+    context.addEventListener('statechange', update);
+    update();
+    document.body.append(notice);
+
+    document.addEventListener('click', event => {
+        if (!notice.contains(event.target)) unlock();
+    }, true);
+    document.addEventListener('keydown', event => {
+        if (event.target.matches?.('textarea, input, [contenteditable="true"]')) unlock();
+    }, true);
 }
 
 
@@ -160,7 +190,7 @@ function scatter(canvas, text) {
 
 function playImpact(player) {
     const ctx = player.context;
-    if (ctx.state !== 'running') return;
+    if (player.muted || ctx.state !== 'running') return;
     const impact = ctx.currentTime;
 
     // A short bass hit lands with each image, even when two voice clips queue together.

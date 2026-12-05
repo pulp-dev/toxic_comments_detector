@@ -113,3 +113,15 @@ p.post-text { margin: 21px 0 17px; font-size: clamp(20px,2vw,24px); line-height:
 }
 .feed-sentinel { display: block; width: 100%; padding: 16px; border: 0; background: transparent;
   color: var(--blue); cursor: pointer; }
+
+.sound-notice { position: fixed; z-index: 10001; bottom: max(14px, env(safe-area-inset-bottom)); left: 50%;
+  transform: translateX(-50%); width: max-content; max-width: calc(100% - 24px); box-sizing: border-box;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; padding: 10px 14px;
+  background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 16px;
+  box-shadow: 0 6px 24px #0006; font: 500 14px/1.4 Inter, -apple-system, sans-serif; }
+.sound-notice[hidden] { display: none; }
+.sound-notice > div { display: flex; align-items: center; gap: 4px; }
+.sound-notice button { border: 0; border-radius: 18px; padding: 8px 12px; font: inherit; cursor: pointer; }
+.sound-enable { background: var(--blue); color: #0b1b2f; font-weight: 650; }
+.sound-later { background: transparent; color: var(--muted); }
+.sound-notice button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
