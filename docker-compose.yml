@@ -1,0 +1,145 @@
+name: comment-feed
+
+x-core: &core
+  image: ${COMPOSE_PROJECT_NAME:-comment-feed}-core:dev
+  pull_policy: never
+  environment: &backend
+    DATABASE_URL: postgresql://moderator:local-demo@postgres:5432/moderation
+    KAFKA_BROKERS: kafka:9092
+  restart: unless-stopped
+
+x-ready: &ready
+  bootstrap:
+    condition: service_completed_successfully
+
+x-log: &logs
+  driver: json-file
+  options: {max-size: 5m, max-file: '2'}
+
+services:
+  kafka:
+    image: apache/kafka:3.9.1
+    restart: unless-stopped
+    environment:
+      CLUSTER_ID: q1Sh-9_ISia_zwGINzRvyQ
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_HEAP_OPTS: -Xms128m -Xmx384m
+    volumes: [kafka-data:/var/lib/kafka/data]
+    healthcheck:
+      test: [CMD, bash, -c, 'echo > /dev/tcp/localhost/9092']
+      interval: 10s
+      timeout: 4s
+      retries: 12
+    logging: *logs
+
+  postgres:
+    image: postgres:17.12-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: moderator
+      POSTGRES_PASSWORD: local-demo
+      POSTGRES_DB: moderation
+    volumes: [postgres-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD, pg_isready, -U, moderator, -d, moderation]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    logging: *logs
+
+  bootstrap:
+    <<: *core
+    build: {context: ., target: core}
+    pull_policy: build
+    command: python -m src.bootstrap
+    restart: 'no'
+    depends_on:
+      kafka: {condition: service_healthy}
+      postgres: {condition: service_healthy}
+    volumes: [./model_registry:/app/model_registry, ./dataset:/app/dataset]
+    logging: *logs
+
+  api:
+    <<: *core
+    command: uvicorn src.api.app:app --host 0.0.0.0 --port 8000
+    ports: ['127.0.0.1:${API_PORT:-8000}:8000']
+    depends_on: *ready
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/ready')"]
+      interval: 15s
+      timeout: 8s
+      retries: 5
+    logging: *logs
+
+  writer:
+    <<: *core
+    command: python -m src.storage.writer
+    depends_on: *ready
+    logging: *logs
+
+  simulator:
+    <<: *core
+    command: python -m src.simulator.app
+    environment:
+      KAFKA_BROKERS: kafka:9092
+      SIMULATOR_MIN_DELAY_SECONDS: ${SIMULATOR_MIN_DELAY_SECONDS:-5}
+      SIMULATOR_MAX_DELAY_SECONDS: ${SIMULATOR_MAX_DELAY_SECONDS:-8}
+    volumes: [./dataset:/app/dataset:ro]
+    depends_on: *ready
+    logging: *logs
+
+  worker:
+    build: {context: ., target: worker}
+    command: python -m src.worker
+    environment:
+      KAFKA_BROKERS: kafka:9092
+      HF_HUB_OFFLINE: '1'
+      OMP_NUM_THREADS: '2'
+      TOKENIZERS_PARALLELISM: 'false'
+    volumes: [./model_registry:/app/model_registry:ro]
+    depends_on: *ready
+    restart: unless-stopped
+    healthcheck:
+      test: [CMD, test, -f, /tmp/worker-ready]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 40s
+    logging: *logs
+
+  ui:
+    build: {context: ., target: ui}
+    command: streamlit run src/ui/app.py --server.address=0.0.0.0 --server.port=8501 --browser.gatherUsageStats=false
+    ports: ['127.0.0.1:${UI_PORT:-8501}:8501']
+    environment: {API_BASE_URL: 'http://api:8000'}
+    volumes: [./src/ui/static/replacements:/app/src/ui/static/replacements:ro]
+    restart: unless-stopped
+    depends_on: {api: {condition: service_healthy}}
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8501/_stcore/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    logging: *logs
+
+  tests:
+    profiles: [test]
+    build: {context: ., target: tests}
+    environment:
+      TEST_DATABASE_URL: postgresql://moderator:local-demo@postgres:5432/moderation
+      HF_HUB_OFFLINE: '1'
+    volumes: [./model_registry:/app/model_registry:ro]
+    depends_on: *ready
+
+volumes:
+  kafka-data:
+  postgres-data:
