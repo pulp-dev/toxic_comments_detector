@@ -1,0 +1,130 @@
+{
+  "uid": "training",
+  "title": "Обучение",
+  "schemaVersion": 39,
+  "version": 2,
+  "refresh": "5s",
+  "timezone": "browser",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Запуски",
+      "type": "table",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "models"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawSql": "SELECT started_at AS \"Начало\", run_id AS \"Запуск\", CASE status WHEN 'published' THEN 'Опубликован' WHEN 'rejected' THEN 'Отклонён' WHEN 'running' THEN 'Обучается' WHEN 'failed' THEN 'Ошибка' WHEN 'cancelled' THEN 'Остановлен' WHEN 'timed_out' THEN 'Лимит времени' ELSE 'Пропущен' END AS \"Статус\", stage AS \"Этап\", reason AS \"Причина\", extract(epoch FROM finished_at-started_at) AS \"Время, с\" FROM training_runs WHERE $__timeFilter(started_at) ORDER BY started_at DESC",
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 6
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 2,
+      "title": "Качество",
+      "type": "table",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "models"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawSql": "SELECT e.version AS \"Модель\", (e.metrics->>'f1')::float AS \"F1\", (e.metrics->>'precision')::float AS \"Точность\", (e.metrics->>'recall')::float AS \"Полнота\", (e.metrics->>'roc_auc')::float AS \"ROC-AUC\", (e.metrics->>'loss')::float AS \"Ошибка\" FROM evaluation_metrics e JOIN training_runs r USING (run_id) WHERE e.metrics->>'scope'='fixed' AND $__timeFilter(r.started_at) ORDER BY r.started_at DESC",
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 6
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 3,
+      "title": "Эпохи",
+      "type": "table",
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "models"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawSql": "SELECT run_id AS \"Запуск\", epoch AS \"Эпоха\", (metrics->>'train_loss')::float AS \"Обучение\", (metrics->>'validation_loss')::float AS \"Валидация\" FROM epoch_metrics ORDER BY run_id, epoch",
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 6
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 4,
+      "title": "Размер",
+      "type": "table",
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "models"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawSql": "SELECT run_id AS \"Запуск\", (snapshot->'train'->>'count')::int AS \"Обучение\", (snapshot->'validation'->>'count')::int AS \"Валидация\" , jsonb_array_length(snapshot->'train'->'new_example_ids') AS \"Новые\", jsonb_array_length(snapshot->'train'->'trained_example_ids') AS \"Обучено\" FROM training_runs WHERE $__timeFilter(started_at) ORDER BY started_at DESC",
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 6
+        },
+        "overrides": []
+      },
+      "options": {}
+    }
+  ]
+}

@@ -80,3 +80,64 @@ def ready():
     except (OperationalError, KafkaException) as exc:
         raise HTTPException(503, "Нет связи с PostgreSQL или Kafka") from exc
     return {"status": "ready"}
+
+
+@lru_cache
+def analytics_database():
+    from src.storage.analytics import AnalyticsRepository
+    return AnalyticsRepository(os.environ['DATABASE_URL'])
+
+
+@lru_cache
+def registry_database():
+    from src.training.registry_repository import from_environment
+    return from_environment()
+
+
+@app.get('/analytics/overview')
+def analytics_overview(hours: Annotated[int, Query(ge=1, le=720)] = 24,
+                       source: str | None = None, version: str | None = None):
+    return analytics_database().get_overview(hours, source, version)
+
+
+@app.get('/analytics/volume')
+def analytics_volume(hours: Annotated[int, Query(ge=1, le=720)] = 24,
+                     source: str | None = None, version: str | None = None):
+    return analytics_database().get_volume_series(hours, source, version)
+
+
+@app.get('/analytics/scores')
+def analytics_scores(hours: Annotated[int, Query(ge=1, le=720)] = 24,
+                     source: str | None = None, version: str | None = None):
+    return analytics_database().get_score_distribution(hours, source, version)
+
+
+@app.get('/analytics/training-data')
+def analytics_training_data():
+    return analytics_database().get_training_data_status()
+
+
+@app.get('/analytics/versions')
+def analytics_versions():
+    return analytics_database().get_versions()
+
+
+@app.get('/training/runs')
+def training_runs():
+    return registry_database().list_training_runs()
+
+
+@app.get('/training/runs/{run_id}')
+def training_run(run_id: str):
+    result = registry_database().get_run_details(run_id)
+    if result is None:
+        raise HTTPException(404, 'Запуск не найден')
+    return result
+
+
+@app.get('/models/metrics')
+def model_metrics():
+    repository = registry_database()
+    with repository.connect() as db:
+        rows = db.execute("SELECT *, evaluated_at AS started_at FROM model_quality WHERE metrics->>'scope' = 'fixed' ORDER BY evaluated_at DESC LIMIT 100").fetchall()
+    return {'selected': repository.selected_version(), 'items': rows}

@@ -1,0 +1,332 @@
+{
+  "uid": "quality",
+  "title": "Качество",
+  "schemaVersion": 39,
+  "version": 8,
+  "refresh": "15s",
+  "timezone": "browser",
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Метрики",
+      "type": "table",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "models"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawSql": "SELECT q.version AS \"Модель\", q.version = s.version AS \"Активна\", (q.metrics->>'f1')::float AS \"F1\", (q.metrics->>'precision')::float AS \"Точность\", (q.metrics->>'recall')::float AS \"Полнота\", (q.metrics->>'roc_auc')::float AS \"ROC-AUC\", (q.metrics->>'pr_auc')::float AS \"PR-AUC\", (q.metrics->>'loss')::float AS \"Ошибка\" FROM model_quality q CROSS JOIN model_selection s WHERE q.metrics->>'scope' = 'fixed' AND ('__all' IN (${model:sqlstring}) OR q.version IN (${model:sqlstring})) ORDER BY q.evaluated_at DESC",
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 6
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 2,
+      "title": "Валидация",
+      "type": "table",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "models"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawSql": "SELECT q.version AS \"Модель\", (q.metrics->>'count')::int AS \"Размер\", (q.metrics->>'threshold')::float AS \"Порог\", q.dataset_checksum AS \"Выборка\", q.evaluated_at AS \"Оценка\" FROM model_quality q WHERE q.metrics->>'scope' = 'fixed' AND ('__all' IN (${model:sqlstring}) OR q.version IN (${model:sqlstring})) ORDER BY q.evaluated_at DESC",
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 6
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 3,
+      "title": "Изменение",
+      "type": "table",
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "models"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawSql": "SELECT r.run_id AS \"Запуск\", r.base_version AS \"Базовая\", r.candidate_version AS \"Кандидат\", (c.metrics->>'f1')::float - (b.metrics->>'f1')::float AS \"Δ F1\", (c.metrics->>'precision')::float - (b.metrics->>'precision')::float AS \"Δ Точность\", (c.metrics->>'recall')::float - (b.metrics->>'recall')::float AS \"Δ Полнота\", (c.metrics->>'roc_auc')::float - (b.metrics->>'roc_auc')::float AS \"Δ ROC-AUC\", (c.metrics->>'pr_auc')::float - (b.metrics->>'pr_auc')::float AS \"Δ PR-AUC\", (c.metrics->>'loss')::float - (b.metrics->>'loss')::float AS \"Δ Ошибка\", r.reason AS \"Причина\" FROM training_runs r JOIN evaluation_metrics b ON b.run_id=r.run_id AND b.version=r.base_version JOIN evaluation_metrics c ON c.run_id=r.run_id AND c.version=r.candidate_version AND c.dataset_checksum=b.dataset_checksum WHERE c.metrics->>'scope'='fixed' AND ('__all' IN (${run:sqlstring}) OR r.run_id IN (${run:sqlstring})) AND ('__all' IN (${model:sqlstring}) OR c.version IN (${model:sqlstring})) AND $__timeFilter(r.started_at) ORDER BY r.started_at DESC",
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 6
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 4,
+      "title": "Ошибки",
+      "type": "table",
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "models"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawSql": "SELECT q.version AS \"Модель\", CASE actual WHEN 0 THEN 'Обычный' ELSE 'Токсичный' END AS \"Разметка\", CASE predicted WHEN 0 THEN 'Обычный' ELSE 'Токсичный' END AS \"Прогноз\", (q.metrics->'confusion_matrix'->actual->>predicted)::int AS \"Число\" FROM model_quality q CROSS JOIN generate_series(0,1) actual CROSS JOIN generate_series(0,1) predicted WHERE q.metrics->>'scope' = 'fixed' AND ('__all' IN (${model:sqlstring}) OR q.version IN (${model:sqlstring})) ORDER BY q.version, actual, predicted",
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 6
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 5,
+      "title": "Качество",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "models"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawSql": "SELECT r.started_at AS time, q.version AS metric, (q.metrics->>'f1')::float AS \"F1\" FROM evaluation_metrics q JOIN training_runs r USING(run_id) WHERE q.metrics->>'scope'='fixed' AND ('__all' IN (${model:sqlstring}) OR q.version IN (${model:sqlstring})) AND ('__all' IN (${run:sqlstring}) OR r.run_id IN (${run:sqlstring})) AND $__timeFilter(r.started_at) ORDER BY time",
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 6
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 6,
+      "title": "Решения",
+      "type": "table",
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "models"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawSql": "SELECT started_at AS \"Начало\", run_id AS \"Запуск\", CASE status WHEN 'published' THEN 'Опубликован' WHEN 'rejected' THEN 'Отклонён' WHEN 'failed' THEN 'Ошибка' WHEN 'running' THEN 'Обучается' WHEN 'cancelled' THEN 'Остановлен' ELSE 'Пропущен' END AS \"Статус\", reason AS \"Причина\" FROM training_runs WHERE ('__all' IN (${run:sqlstring}) OR run_id IN (${run:sqlstring})) AND $__timeFilter(started_at) ORDER BY started_at DESC",
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 6
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 7,
+      "title": "Ложные срабатывания",
+      "description": "Ложные срабатывания. Общая накопленная сумма по выбранным моделям с начала сохранённой истории. Смена модели не обнуляет итог. Окно времени ограничивает только отображение. Без разметки комментарии исключены; фильтр запуска не применяется.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "comments"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "time_series",
+          "rawSql": "WITH intervals AS (\n    SELECT date_bin('5 minutes', scored_at, TIMESTAMPTZ '2000-01-01 00:00:00+00') AS time,\n           count(*) FILTER (WHERE true_label = 0 AND is_toxic) AS errors\n    FROM comments\n    WHERE status = 'processed' AND true_label IN (0, 1)\n      AND is_toxic IS NOT NULL AND scored_at IS NOT NULL AND model_version IS NOT NULL\n      AND scored_at <= $__timeTo()::timestamptz\n      AND ('__all' IN (${model:sqlstring}) OR model_version IN (${model:sqlstring}))\n    GROUP BY 1\n), cumulative AS (\n    SELECT time, sum(errors) OVER (ORDER BY time ROWS UNBOUNDED PRECEDING)::double precision AS total\n    FROM intervals\n)\nSELECT time, total AS \"FP\"\nFROM cumulative\nWHERE time >= date_bin('5 minutes', $__timeFrom()::timestamptz, TIMESTAMPTZ '2000-01-01 00:00:00+00')\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "stepAfter",
+            "spanNulls": false,
+            "showPoints": "always",
+            "pointSize": 4
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      }
+    },
+    {
+      "id": 8,
+      "title": "Пропуски",
+      "description": "Пропуски. Общая накопленная сумма по выбранным моделям с начала сохранённой истории. Смена модели не обнуляет итог. Окно времени ограничивает только отображение. Без разметки комментарии исключены; фильтр запуска не применяется.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "comments"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "time_series",
+          "rawSql": "WITH intervals AS (\n    SELECT date_bin('5 minutes', scored_at, TIMESTAMPTZ '2000-01-01 00:00:00+00') AS time,\n           count(*) FILTER (WHERE true_label = 1 AND NOT is_toxic) AS errors\n    FROM comments\n    WHERE status = 'processed' AND true_label IN (0, 1)\n      AND is_toxic IS NOT NULL AND scored_at IS NOT NULL AND model_version IS NOT NULL\n      AND scored_at <= $__timeTo()::timestamptz\n      AND ('__all' IN (${model:sqlstring}) OR model_version IN (${model:sqlstring}))\n    GROUP BY 1\n), cumulative AS (\n    SELECT time, sum(errors) OVER (ORDER BY time ROWS UNBOUNDED PRECEDING)::double precision AS total\n    FROM intervals\n)\nSELECT time, total AS \"FN\"\nFROM cumulative\nWHERE time >= date_bin('5 minutes', $__timeFrom()::timestamptz, TIMESTAMPTZ '2000-01-01 00:00:00+00')\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "stepAfter",
+            "spanNulls": false,
+            "showPoints": "always",
+            "pointSize": 4
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      }
+    }
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "model",
+        "label": "Модель",
+        "type": "query",
+        "datasource": {
+          "type": "postgres",
+          "uid": "models"
+        },
+        "query": "SELECT 'Все' AS __text, '__all' AS __value UNION ALL SELECT * FROM (SELECT version AS __text, version AS __value FROM model_versions ORDER BY version) choices",
+        "refresh": 1,
+        "multi": true,
+        "includeAll": false,
+        "allValue": null,
+        "current": {
+          "text": [
+            "Все"
+          ],
+          "value": [
+            "__all"
+          ]
+        }
+      },
+      {
+        "name": "run",
+        "label": "Запуск",
+        "type": "query",
+        "datasource": {
+          "type": "postgres",
+          "uid": "models"
+        },
+        "query": "SELECT 'Все' AS __text, '__all' AS __value UNION ALL SELECT * FROM (SELECT run_id AS __text, run_id AS __value FROM training_runs ORDER BY started_at DESC) choices",
+        "refresh": 1,
+        "multi": true,
+        "includeAll": false,
+        "allValue": null,
+        "current": {
+          "text": [
+            "Все"
+          ],
+          "value": [
+            "__all"
+          ]
+        }
+      }
+    ]
+  }
+}

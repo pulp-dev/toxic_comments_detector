@@ -1,0 +1,30 @@
+apiVersion: 1
+datasources:
+  - name: Метрики
+    uid: metrics
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+  - name: Комментарии
+    uid: comments
+    type: postgres
+    url: postgres:5432
+    user: grafana_reader
+    jsonData:
+      database: moderation
+      sslmode: disable
+      postgresVersion: 1700
+    secureJsonData:
+      password: $GRAFANA_DB_PASSWORD
+  - name: Модели
+    uid: models
+    type: postgres
+    url: postgres:5432
+    user: grafana_reader
+    jsonData:
+      database: ml_registry
+      sslmode: disable
+      postgresVersion: 1700
+    secureJsonData:
+      password: $GRAFANA_DB_PASSWORD

@@ -25,7 +25,14 @@ FROM ui-deps AS ui
 COPY .streamlit/ .streamlit/
 COPY src/ui/ src/ui/
 
-FROM worker-deps AS tests
+FROM worker-deps AS training-deps
+COPY requirements/training.txt /tmp/training.txt
+RUN pip install --no-cache-dir -r /tmp/training.txt
+
+FROM training-deps AS training
+COPY src/ src/
+
+FROM training-deps AS tests
 COPY requirements/ui.txt requirements/test.txt /tmp/
 RUN pip install --no-cache-dir -r /tmp/ui.txt -r /tmp/test.txt
 COPY .streamlit/ .streamlit/

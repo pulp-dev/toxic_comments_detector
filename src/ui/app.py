@@ -137,8 +137,8 @@ def main():
 
     with center, st.container(key="timeline"):
         if state.section == "Аналитика":
-            st.html('<h1 class="page-title">Аналитика</h1><div class="empty">'
-                    '<strong>Аналитика появится позже</strong><p>Здесь будут графики модерации комментариев.</p></div>')
+            from src.ui.analytics import render_analytics
+            render_analytics(get)
             return
 
         st.html('<h1 class="page-title">Обсуждение</h1>')

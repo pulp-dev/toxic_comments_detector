@@ -11,4 +11,6 @@ if __name__ == "__main__":
     Repository(os.environ["DATABASE_URL"]).create_schema()
     create_topics()
     prepare_assets()
+    from src.training.setup import prepare_training
+    prepare_training()
     logging.info("Topics, database and local assets are ready")

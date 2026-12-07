@@ -38,6 +38,14 @@ def page(monkeypatch):
         if url.endswith("/post"):
             return Reply(POST)
 
+        if '/analytics/' in url or '/training/' in url or '/models/' in url:
+            routes = {
+                '/analytics/versions': [], '/analytics/volume': [], '/analytics/scores': [],
+                '/analytics/overview': dict(total=0, pending=0, errors=0, toxic_ratio=None),
+                '/analytics/training-data': dict(train=10, initial=10, received=0, remaining=10, validation=2, test=2),
+                '/training/runs': [], '/models/metrics': {'selected': 'initial'},
+            }
+            return Reply(next(value for path, value in routes.items() if url.endswith(path)))
         params = kwargs["params"]
         keys = [row["comment_id"] for row in rows]
         start = keys.index(params["before"]) + 1 if params["before"] else 0
@@ -120,7 +128,8 @@ def test_blank_input_and_analytics(page):
 
     app.button(key="nav-Аналитика").click().run()
     assert not app.exception
-    assert "Аналитика появится позже" in html(app)
+    assert any("Обучение ещё не запускалось" in el.value for el in app.caption)
+    assert any(el.label == "Обучение" and el.value == "10" for el in app.metric)
     assert not app.text_area
 
 

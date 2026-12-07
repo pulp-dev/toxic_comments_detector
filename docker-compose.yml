@@ -6,6 +6,8 @@ x-core: &core
   environment: &backend
     DATABASE_URL: postgresql://moderator:local-demo@postgres:5432/moderation
     KAFKA_BROKERS: kafka:9092
+    REGISTRY_DATABASE_URL: postgresql://moderator:local-demo@postgres:5432/ml_registry
+    GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD:-local-reader}
   restart: unless-stopped
 
 x-ready: &ready
@@ -17,7 +19,31 @@ x-log: &logs
   options: {max-size: 5m, max-file: '2'}
 
 services:
+  project-session:
+    <<: *core
+    build: {context: ., target: core}
+    command: python -m src.session
+    restart: 'no'
+    volumes:
+      - project-runtime:/app/runtime
+      - postgres-data:/reset/postgres
+      - kafka-data:/reset/kafka
+      - airflow-state:/reset/airflow-state
+      - airflow-logs:/reset/airflow-logs
+      - prometheus-data:/reset/prometheus
+      - grafana-data:/reset/grafana
+      - ./model_registry:/app/model_registry
+    healthcheck:
+      test: [CMD, python, -c, "import json; from pathlib import Path; assert json.loads(Path('/app/runtime/session.json').read_text())['process_start'] == Path('/proc/1/stat').read_text().split()[21]"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+      start_period: 120s
+    logging: *logs
+
   kafka:
+    depends_on:
+      project-session: {condition: service_healthy}
     image: apache/kafka:3.9.1
     restart: unless-stopped
     environment:
@@ -42,6 +68,8 @@ services:
     logging: *logs
 
   postgres:
+    depends_on:
+      project-session: {condition: service_healthy}
     image: postgres:17.12-bookworm
     restart: unless-stopped
     environment:
@@ -63,9 +91,15 @@ services:
     command: python -m src.bootstrap
     restart: 'no'
     depends_on:
+      project-session: {condition: service_healthy}
       kafka: {condition: service_healthy}
       postgres: {condition: service_healthy}
-    volumes: [./model_registry:/app/model_registry, ./dataset:/app/dataset]
+    environment:
+      <<: *backend
+      DATASET_SEED: ${DATASET_SEED:-42}
+      INITIAL_TRAIN_SIZE: 5000
+      VALIDATION_FRACTION: ${VALIDATION_FRACTION:-0.1}
+    volumes: [./model_registry:/app/model_registry, ./dataset:/app/dataset, project-runtime:/app/runtime:ro]
     logging: *logs
 
   api:
@@ -90,6 +124,7 @@ services:
     <<: *core
     command: python -m src.simulator.app
     environment:
+      DATABASE_URL: postgresql://moderator:local-demo@postgres:5432/moderation
       KAFKA_BROKERS: kafka:9092
       SIMULATOR_MIN_DELAY_SECONDS: ${SIMULATOR_MIN_DELAY_SECONDS:-5}
       SIMULATOR_MAX_DELAY_SECONDS: ${SIMULATOR_MAX_DELAY_SECONDS:-8}
@@ -102,6 +137,7 @@ services:
     command: python -m src.worker
     environment:
       KAFKA_BROKERS: kafka:9092
+      REGISTRY_DATABASE_URL: postgresql://moderator:local-demo@postgres:5432/ml_registry
       HF_HUB_OFFLINE: '1'
       OMP_NUM_THREADS: '2'
       TOKENIZERS_PARALLELISM: 'false'
@@ -131,6 +167,124 @@ services:
       retries: 5
     logging: *logs
 
+  trainer:
+    image: ${COMPOSE_PROJECT_NAME:-comment-feed}-training:dev
+    build: {context: ., target: training}
+    command: uvicorn src.training.service:app --host 0.0.0.0 --port 8002
+    environment:
+      <<: *backend
+      HF_HUB_OFFLINE: '1'
+      OMP_NUM_THREADS: '2'
+      TOKENIZERS_PARALLELISM: 'false'
+      TRAINING_EPOCHS: ${TRAINING_EPOCHS:-1}
+      TRAINING_BATCH_SIZE: ${TRAINING_BATCH_SIZE:-64}
+      TRAINING_LEARNING_RATE: ${TRAINING_LEARNING_RATE:-0.00002}
+      TRAINING_MIN_NEW_EXAMPLES: ${TRAINING_MIN_NEW_EXAMPLES:-16}
+      TRAINING_MAX_TRAIN_EXAMPLES: ${TRAINING_MAX_TRAIN_EXAMPLES:-5000}
+      TRAINING_MAX_F1_DROP: ${TRAINING_MAX_F1_DROP:-0}
+      TRAINING_MAX_RECALL_DROP: ${TRAINING_MAX_RECALL_DROP:-0}
+    volumes: [./model_registry:/app/model_registry]
+    depends_on: *ready
+    restart: unless-stopped
+    logging: *logs
+
+  airflow-permissions:
+    depends_on:
+      project-session: {condition: service_healthy}
+    image: apache/airflow:2.10.5-python3.12
+    user: '0:0'
+    entrypoint: /bin/bash
+    command:
+      - -c
+      - mkdir -p /opt/airflow/state /opt/airflow/logs && chown -R 50000:0 /opt/airflow/state /opt/airflow/logs && chmod -R u+rwX,g+rwX /opt/airflow/state /opt/airflow/logs
+    volumes:
+      - airflow-state:/opt/airflow/state
+      - airflow-logs:/opt/airflow/logs
+    restart: 'no'
+    logging: *logs
+
+  airflow-init:
+    image: apache/airflow:2.10.5-python3.12
+    command: python /opt/airflow/init.py
+    environment: &airflow-env
+      AIRFLOW__CORE__EXECUTOR: SequentialExecutor
+      AIRFLOW__CORE__LOAD_EXAMPLES: 'false'
+      AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: 'false'
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: sqlite:////opt/airflow/state/airflow.db
+      AIRFLOW__WEBSERVER__SECRET_KEY: local-airflow-demo
+      AIRFLOW__WEBSERVER__WEB_SERVER_MASTER_TIMEOUT: '600'
+      AIRFLOW__SCHEDULER__PARSING_PROCESSES: '1'
+      AIRFLOW_ADMIN_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD:-admin}
+      TRAINING_SCHEDULE: "${TRAINING_SCHEDULE:-*/10 * * * *}"
+    volumes: &airflow-volumes
+      - project-runtime:/app/runtime:ro
+      - ./dags:/opt/airflow/dags:ro
+      - ./airflow/start.py:/opt/airflow/start.py:ro
+      - ./airflow/init.py:/opt/airflow/init.py:ro
+      - airflow-state:/opt/airflow/state
+      - airflow-logs:/opt/airflow/logs
+    depends_on:
+      bootstrap: {condition: service_completed_successfully}
+      project-session: {condition: service_healthy}
+      airflow-permissions: {condition: service_completed_successfully}
+    restart: 'no'
+    logging: *logs
+
+  airflow:
+    image: apache/airflow:2.10.5-python3.12
+    command: python /opt/airflow/start.py
+    environment: *airflow-env
+    volumes: *airflow-volumes
+    ports: ['127.0.0.1:${AIRFLOW_PORT:-8081}:8080']
+    depends_on:
+      airflow-init: {condition: service_completed_successfully}
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=5)"]
+      interval: 15s
+      timeout: 8s
+      retries: 5
+      start_period: 660s
+    restart: unless-stopped
+    logging: *logs
+
+  airflow-scheduler:
+    image: apache/airflow:2.10.5-python3.12
+    hostname: airflow-scheduler
+    command: airflow scheduler
+    environment: *airflow-env
+    volumes: *airflow-volumes
+    depends_on:
+      airflow: {condition: service_healthy}
+      trainer: {condition: service_started}
+    restart: unless-stopped
+    logging: *logs
+
+  prometheus:
+    depends_on:
+      project-session: {condition: service_healthy}
+    image: prom/prometheus:v3.2.1
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports: ['127.0.0.1:${PROMETHEUS_PORT:-9090}:9090']
+    restart: unless-stopped
+    logging: *logs
+
+  grafana:
+    image: grafana/grafana:11.6.0
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_USERS_DEFAULT_LANGUAGE: ru-RU
+      GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD:-local-reader}
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports: ['127.0.0.1:${GRAFANA_PORT:-3000}:3000']
+    depends_on: *ready
+    restart: unless-stopped
+    logging: *logs
+
   tests:
     profiles: [test]
     build: {context: ., target: tests}
@@ -141,5 +295,10 @@ services:
     depends_on: *ready
 
 volumes:
+  project-runtime:
   kafka-data:
   postgres-data:
+  airflow-state:
+  airflow-logs:
+  prometheus-data:
+  grafana-data:

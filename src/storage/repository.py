@@ -31,6 +31,7 @@ class Repository:
         sql = Path(__file__).with_name("schema.sql").read_text(encoding="utf-8")
         with self.connect() as db:
             db.execute(sql)
+            db.execute((Path(__file__).parents[1] / "training/data_schema.sql").read_text())
 
     def ping(self):
         with self.connect() as db:
@@ -69,7 +70,7 @@ class Repository:
         row.update(event)
 
         with self.connect() as db:
-            db.execute("""
+            cursor = db.execute("""
                 INSERT INTO comments (
                     comment_id, post_id, author_id, author_name, source, text,
                     created_at, dataset_revision, dataset_split, dataset_row, true_label,
@@ -96,3 +97,18 @@ class Repository:
                 WHERE EXCLUDED.status <> 'pending' AND comments.status <> 'processed'
                   AND comments.text = EXCLUDED.text AND comments.author_id = EXCLUDED.author_id
             """, row)
+
+            changed = cursor.rowcount
+            if event.get("source") == "simulator" and all(event.get(key) is not None for key in ("dataset_revision", "dataset_split", "dataset_row", "true_label")):
+                db.execute("""
+                    INSERT INTO training_examples (example_id, comment_id)
+                    SELECT d.example_id, c.comment_id FROM dataset_examples d
+                    JOIN comments c ON c.comment_id = %(comment_id)s
+                    WHERE (%(example_id)s::text IS NULL OR d.example_id = %(example_id)s) AND d.partition = 'reserve'
+                      AND d.dataset_revision = %(dataset_revision)s
+                      AND d.dataset_split = %(dataset_split)s AND d.dataset_row = %(dataset_row)s
+                      AND d.text = %(text)s AND d.label = %(true_label)s
+                      AND c.text = d.text AND c.source = 'simulator'
+                    ON CONFLICT DO NOTHING
+                """, {**event, "example_id": event.get("example_id")})
+            return changed

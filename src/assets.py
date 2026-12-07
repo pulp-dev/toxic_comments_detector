@@ -75,6 +75,7 @@ def check_inference_settings(manifest: dict, context_length: int) -> None:
 
 class ModelRegistry:
     def __init__(self, root: Path | None = None):
+        self.database_url = os.getenv("REGISTRY_DATABASE_URL") if root is None else None
         self.root = root or Path(os.getenv("MODEL_REGISTRY_DIR", "model_registry"))
         self.versions = self.root / "versions"
         self.pointer = self.root / "latest.txt"
@@ -110,10 +111,15 @@ class ModelRegistry:
         return self.versions / version
 
     def latest_version(self) -> str:
+        if self.database_url:
+            from src.training.registry_repository import RegistryRepository
+            return RegistryRepository(self.database_url).selected_version()
         return self.pointer.read_text().strip()
 
     def latest(self) -> tuple[Path, dict]:
-        version = self.latest_version()
+        return self.get_version(self.latest_version())
+
+    def get_version(self, version):
         directory = self._directory(version)
         manifest = self._inspect(directory)
         if manifest["version"] != version:

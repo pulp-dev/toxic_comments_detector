@@ -1,0 +1,72 @@
+{
+  "uid": "training-data",
+  "title": "Данные",
+  "schemaVersion": 39,
+  "version": 4,
+  "refresh": "15s",
+  "timezone": "browser",
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Выборки",
+      "type": "table",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "comments"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawSql": "SELECT count(*) FILTER (WHERE d.partition='train') AS \"Начальные\", count(t.example_id) AS \"Известные\", count(t.comment_id) AS \"Получено\", count(*) FILTER (WHERE d.partition='reserve' AND t.example_id IS NULL) AS \"Резерв\", (SELECT count(*) FROM validation_examples) AS \"Валидация\" FROM dataset_examples d LEFT JOIN training_examples t USING(example_id)",
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 4,
+      "title": "Известные",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "comments"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawSql": "SELECT date_trunc('minute', known_at) AS time, count(*) AS \"Получено\" FROM training_examples WHERE comment_id IS NOT NULL AND $__timeFilter(known_at) GROUP BY 1 ORDER BY 1",
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {}
+    }
+  ]
+}

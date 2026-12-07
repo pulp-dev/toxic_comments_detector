@@ -10,8 +10,8 @@ from src.assets import ModelRegistry
 
 
 class ToxicityModel:
-    def __init__(self, registry: ModelRegistry):
-        directory, manifest = registry.latest()
+    def __init__(self, registry: ModelRegistry, version=None, bundle=None):
+        directory, manifest = bundle or (registry.get_version(version) if version else registry.latest())
         self.version = manifest["version"]
         self.threshold = manifest["threshold"]
         self.toxic_class = manifest["toxic_class"]
